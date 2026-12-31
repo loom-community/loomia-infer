@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out loomia-infer
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.11"
+
+      - name: Run the KV gate
+        run: PYTHONPATH=src python -m unittest tests.test_kv_gate -v
+
+      - name: Run the cache mutation harness
+        run: PYTHONPATH=src python -m tests.mutate_cache
+
+      - name: Try the optional loomia/Torch adapter boundary
+        id: optional
+        shell: bash
+        run: |
+          set -u
+          if git clone --depth 1 https://github.com/loom-community/loomia-eval.git ../loomia-eval \
+            && git clone --depth 1 https://github.com/loom-community/loomia.git ../loomia \
+            && python -m pip install --disable-pip-version-check torch --index-url https://download.pytorch.org/whl/cpu \
+            && python -m pip install --disable-pip-version-check --no-deps -e ../loomia; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+            echo "LOOMIA_OPTIONAL_AVAILABLE=true" >> "$GITHUB_ENV"
+            echo "Optional loomia/Torch adapter dependencies are available."
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "LOOMIA_OPTIONAL_AVAILABLE=false" >> "$GITHUB_ENV"
+            echo "::notice title=Optional adapter tests skipped::Torch/loomia could not be installed; the six optional adapter tests will be reported as skipped, not counted as executed coverage."
+          fi
+
+      - name: Run the full unittest suite
+        shell: bash
+        run: |
+          set +e
+          PYTHONPATH=src:../loomia-eval/src python -m unittest discover -s tests -t . -v 2>&1 \
+            | tee "$RUNNER_TEMP/loomia-infer-tests.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
+
+          log="$RUNNER_TEMP/loomia-infer-tests.log"
+          if ! grep -qE '^Ran 51 tests in ' "$log"; then
+            echo "::error title=Unexpected test count::The infer suite did not run exactly 51 tests."
+            exit 1
+          fi
+
+          skipped=0
+          if grep -qE 'OK \(skipped=[0-9]+\)' "$log"; then
+            skipped=$(grep -oE 'skipped=[0-9]+' "$log" | tail -1 | cut -d= -f2)
+          fi
+
+          if [ "${LOOMIA_OPTIONAL_AVAILABLE:-false}" = "true" ]; then
+            if [ "$skipped" -ne 0 ]; then
+              echo "::error title=Optional adapter coverage incomplete::The optional dependencies installed, but the 51-test adapter boundary did not run without skips."
+              exit 1
+            fi
+            echo "### loomia-infer coverage" >> "$GITHUB_STEP_SUMMARY"
+            echo "- 51/51 tests executed, including the optional loomia/Torch adapter boundary." >> "$GITHUB_STEP_SUMMARY"
+          else
+            if [ "$skipped" -ne 6 ]; then
+              echo "::error title=Unexpected optional test count::Torch/loomia were unavailable, but the suite skipped $skipped tests instead of the expected six adapter tests."
+              exit 1
+            fi
+            echo "### loomia-infer coverage" >> "$GITHUB_STEP_SUMMARY"
+            echo "- 51 tests ran; six optional adapter tests skipped because Torch/loomia were unavailable." >> "$GITHUB_STEP_SUMMARY"
+            echo "- The skipped tests are not counted as executed coverage; the core suite result is reported explicitly." >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice title=Partial adapter coverage::51 tests ran and six optional adapter tests were skipped; this is not full 51-test execution."
+          fi
+
+      - name: Check Python syntax
+        run: python -m compileall -q src tests
