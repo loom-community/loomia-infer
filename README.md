@@ -1,5 +1,7 @@
 # loomia-infer
 
+[English](README.md) | [简体中文](README.zh-CN.md)
+
 A teaching-scale inference engine: KV cache, prefill/decode, deterministic sampling,
 token streaming, iteration-level continuous batching, a minimal OpenAI-compatible
 `/v1/completions` endpoint, and TTFT/TPOT/throughput accounting.
@@ -59,7 +61,7 @@ PYTHONPATH=src python3 -m tests.mutate_cache
 # syntax check
 python3 -m compileall -q src tests
 
-# lint (optional; uses the repository ruff config, line-length 100)
+# lint (optional; default ruff rules, no repository config)
 ruff check .
 ```
 
@@ -143,5 +145,5 @@ lengths; none are published here.
   operations. There is no lock-free multi-worker design here.
 - No auth, TLS, rate limiting, timeouts, or persistence. Requests are not logged.
 - Pure-Python float math: correctness and clarity are the goal, not speed.
-- `loomia-eval` is intentionally not started; evaluation will consume this
-  endpoint's public contract.
+- `loomia-eval` is a separate repository that consumes this endpoint's public
+  contract; it does not import Infer internals.
